@@ -1,13 +1,19 @@
 language: go
 
+before_install:
+  - mkdir -p "$GOPATH/src/github.com/Masterminds"
+  - ln -sfn "$TRAVIS_BUILD_DIR" "$GOPATH/src/github.com/Masterminds/goutils"
+  - cd "$GOPATH/src/github.com/Masterminds/goutils"
+
 go:
-  - 1.6
-  - 1.7
-  - 1.8
-  - tip
+  - 1.6.x
+  - 1.7.x
+  - 1.8.x
+  - 1.11.x
 
 script:
-  - go test -v
+  - go test -v 2>&1 | tee go-test.log; test ${PIPESTATUS[0]} -eq 0
+  - 'echo "Test summary: $(grep -c "^--- PASS" go-test.log) passed, $(grep -c "^--- FAIL" go-test.log) failed, $(grep -c "^--- SKIP" go-test.log) skipped"'
 
 notifications:
   webhooks:

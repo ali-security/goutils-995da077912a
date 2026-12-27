@@ -1,0 +1,78 @@
+name: seal-build
+
+# Build-and-pack only: the test suite runs on Travis (.travis.yml).
+on:
+  workflow_dispatch: {}
+
+jobs:
+  pack:
+    runs-on: ubuntu-latest
+    timeout-minutes: 15
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          path: src
+
+      - uses: actions/setup-go@v5
+        with:
+          go-version: '1.22'
+          cache: false
+
+      - name: Cache module-zip helper dependencies
+        uses: actions/cache@v4
+        with:
+          path: ~/go/pkg/mod
+          key: ${{ runner.os }}-${{ runner.arch }}-xmod-v0.17.0
+
+      - name: Write module-zip helper (golang.org/x/mod/zip.CreateFromDir)
+        shell: bash
+        run: |
+          mkdir -p "$RUNNER_TEMP/zipper"
+          cd "$RUNNER_TEMP/zipper"
+          cat > main.go <<'EOF'
+          package main
+
+          import (
+          	"log"
+          	"os"
+
+          	"golang.org/x/mod/module"
+          	"golang.org/x/mod/zip"
+          )
+
+          func main() {
+          	if len(os.Args) != 5 {
+          		log.Fatal("usage: zipper <module-path> <version> <source-dir> <output-zip>")
+          	}
+          	m := module.Version{Path: os.Args[1], Version: os.Args[2]}
+          	f, err := os.Create(os.Args[4])
+          	if err != nil {
+          		log.Fatal(err)
+          	}
+          	defer f.Close()
+          	if err := zip.CreateFromDir(f, m, os.Args[3]); err != nil {
+          		log.Fatal(err)
+          	}
+          	log.Printf("created module zip: %s", os.Args[4])
+          }
+          EOF
+          go mod init example.com/zipper
+          go get golang.org/x/mod@v0.17.0
+
+      - name: Pack module zip
+        shell: bash
+        run: |
+          set -euo pipefail
+          # Pack from a copy of the tree without .github: upstream ships no
+          # .github files at this version, and seal-build.yml must not enter the zip.
+          cp -a "$GITHUB_WORKSPACE/src" "$RUNNER_TEMP/modsrc"
+          rm -rf "$RUNNER_TEMP/modsrc/.github"
+          mkdir -p "$GITHUB_WORKSPACE/out"
+          (cd "$RUNNER_TEMP/zipper" && go run . github.com/Masterminds/goutils v1.1.0 "$RUNNER_TEMP/modsrc" "$GITHUB_WORKSPACE/out/v1.1.0.zip")
+          unzip -l "$GITHUB_WORKSPACE/out/v1.1.0.zip"
+
+      - uses: actions/upload-artifact@v4
+        with:
+          name: module-zip
+          path: out/v1.1.0.zip
+          if-no-files-found: error
